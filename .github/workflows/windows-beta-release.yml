@@ -1,6 +1,9 @@
 name: Windows beta release
 
 on:
+  push:
+    tags:
+      - v1.1.8-beta.1
   workflow_dispatch:
 
 permissions:
