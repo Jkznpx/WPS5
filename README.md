@@ -59,7 +59,7 @@
 # RELEASES
 In the “Release” section, you'll find the portable version and the installer for the program.
 
-**Beta status:** The next Windows installer is in beta testing and may contain bugs. The latest published release is still v1.1.7; the beta installer will be added to GitHub Releases after a Windows build is available.
+**Beta status:** [WPS5 v1.1.8-beta.1](https://github.com/Jkznpx/WPS5/releases/tag/v1.1.8-beta.1) is available as a prerelease. [Download the beta Windows installer](https://github.com/Jkznpx/WPS5/releases/download/v1.1.8-beta.1/WPS5-Setup-1.1.8-beta.1.exe). This build may contain bugs; the latest stable release remains v1.1.7.
 
 ## Windows shell profile
 
