@@ -227,6 +227,8 @@ function registerLibraryIpc(ctx) {
     stopTrophyPoller,
     disableOverlayHotkey,
     stopGamepadOverlayListener,
+    startGameHomeInputListeners,
+    stopGameHomeInputListeners,
     enableOverlayHotkey,
     startGamepadOverlayListener,
     refocusLauncherAfterGame,
@@ -623,6 +625,7 @@ function registerLibraryIpc(ctx) {
       if (gameExited) return;
       gameExited = true;
       gameSessionManager.finish('native-session-ended');
+      stopGameHomeInputListeners();
       stopSteamGameWatch(id);
       if (hideTimer) clearTimeout(hideTimer);
       hideTrayIcon();
@@ -719,6 +722,7 @@ function registerLibraryIpc(ctx) {
 
       child.once('spawn', async () => {
         gameSessionManager.markRunning({ nativePid: child.pid });
+        startGameHomeInputListeners();
         console.log(`[GameSession] ${appRecord?.title || targetExe}: RUNNING (PID ${child.pid})`);
 
         try {

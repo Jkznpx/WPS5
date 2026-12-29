@@ -26,6 +26,7 @@ function registerOverlayIpc(ctx) {
     enableOverlayHotkey,
     startGamepadOverlayListener,
     resolveXinputWatcherPath,
+    showMainWindowToSwitchGame,
   } = ctx;
 
   ipcMain.handle('get-active-game-session', async () => gameSessionManager.getActiveSession());
@@ -148,24 +149,7 @@ function registerOverlayIpc(ctx) {
     return { success: true };
   });
 
-  ipcMain.handle('show-main-window-to-switch-game', async () => {
-    hideOverlayWindow();
-    state.gameBackgrounded = false;
-    const info = state.activeGameInfo;
-    if (info) {
-      gameSessionManager.markClosing();
-      if (info.nativePid) {
-        await killProcessTree(info.nativePid);
-      } else if (info.installDir) {
-        await killProcessesUnderDir(info.installDir);
-      }
-    }
-    hideTrayIcon();
-    disableOverlayHotkey();
-    stopGamepadOverlayListener();
-    restoreMainWindow();
-    return { success: true };
-  });
+  ipcMain.handle('show-main-window-to-switch-game', async () => showMainWindowToSwitchGame('overlay'));
 
   ipcMain.handle('quit-to-desktop', async () => {
     app.quit();

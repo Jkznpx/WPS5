@@ -18,6 +18,8 @@
 ; ===========================================================================
 
 ; ── Tema MUI (definir antes de las paginas del instalador) ──────────────────
+!include nsDialogs.nsh
+!include WinMessages.nsh
 !ifndef MUI_BGCOLOR
   !define MUI_BGCOLOR "120E18"
 !endif
@@ -77,6 +79,9 @@
 ; NSIS lanzaria "warning 6001" (que electron-builder trata como error).
 !ifndef BUILD_UNINSTALLER
   Var WPS5OldInstDir
+  Var WPS5ShellProfile
+  Var WPS5DesktopRadio
+  Var WPS5ShellRadio
 !endif
 
 !macro WPS5PreCleanOldInstall
@@ -103,6 +108,14 @@
   ClearErrors
 !macroend
 
+!macro WPS5EnsureExplorerForCurrentSession
+  !ifdef BUILD_UNINSTALLER
+    Call un.WPS5EnsureExplorerForCurrentSession
+  !else
+    Call WPS5EnsureExplorerForCurrentSession
+  !endif
+!macroend
+
 ; ── Marca de cabecera ──────────────────────────────────────────────────────
 ; Sobreescribe el BrandingText por defecto de electron-builder
 ; ("${PRODUCT_NAME} ${VERSION}") mostrando solo "WPS5".
@@ -112,31 +125,38 @@
 
 ; ── Pagina de bienvenida (instalador) ──────────────────────────────────────
 !macro customWelcomePage
-  !define MUI_WELCOMEPAGE_TITLE "Bienvenido a WPS5"
-  !define MUI_WELCOMEPAGE_TEXT "Este asistente instalara o actualizara WPS5 en tu equipo.$\r$\n$\r$\nSi ya tienes FifthStation UI u otra version anterior, se actualizara encima de ella (se desinstala la copia vieja y se instala esta). Tus juegos, perfiles y configuracion en AppData se conservan.$\r$\n$\r$\nHaz clic en Siguiente para continuar."
+  !define MUI_WELCOMEPAGE_TITLE "Bem-vindo ao WPS5"
+  !define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar ou atualizar o WPS5.$\r$\n$\r$\nSe houver uma versao anterior, ela sera substituida. Seus jogos, perfis e configuracoes em AppData serao mantidos.$\r$\n$\r$\nClique em Avancar para continuar."
   !insertmacro MUI_PAGE_WELCOME
 !macroend
 
 ; ── Pagina de bienvenida (desinstalador) ───────────────────────────────────
 !macro customUnWelcomePage
-  !define MUI_WELCOMEPAGE_TITLE "Desinstalar WPS5"
-  !define MUI_WELCOMEPAGE_TEXT "Este asistente desinstalara WPS5 de tu equipo.$\r$\n$\r$\nTus datos de usuario en AppData no se eliminan, para que puedas reinstalar mas adelante sin perder la biblioteca ni la configuracion.$\r$\n$\r$\nHaz clic en Siguiente para continuar."
+  !define MUI_WELCOMEPAGE_TITLE "Desinstalar o WPS5"
+  !define MUI_WELCOMEPAGE_TEXT "Este assistente vai desinstalar o WPS5.$\r$\n$\r$\nSeus dados em AppData serao mantidos para que voce possa reinstalar o app sem perder a biblioteca ou as configuracoes.$\r$\n$\r$\nClique em Avancar para continuar."
   !insertmacro MUI_UNPAGE_WELCOME
 !macroend
 
 ; ── Pagina de finalizacion con marca y opcion de iniciar la app ────────────
 !macro customFinishPage
-  !define MUI_FINISHPAGE_TITLE "WPS5 esta listo"
-  !define MUI_FINISHPAGE_TEXT "La instalacion o actualizacion se completo correctamente.$\r$\n$\r$\nTus datos en AppData no se han modificado."
+  Page custom WPS5ShellProfilePage WPS5ShellProfileLeave
+  !define MUI_FINISHPAGE_TITLE "O WPS5 esta pronto"
+  !define MUI_FINISHPAGE_TEXT "A instalacao ou atualizacao foi concluida.$\r$\n$\r$\nSeus dados em AppData foram mantidos. A troca do shell entra em vigor no proximo login do Windows."
   !define MUI_FINISHPAGE_RUN
-  !define MUI_FINISHPAGE_RUN_TEXT "Iniciar WPS5 ahora"
+  !define MUI_FINISHPAGE_RUN_TEXT "Iniciar o WPS5 agora"
   !define MUI_FINISHPAGE_RUN_FUNCTION "StartApp"
   Function StartApp
+    StrCpy $1 ""
     ${if} ${isUpdated}
       StrCpy $1 "--updated"
-    ${else}
-      StrCpy $1 ""
     ${endif}
+    ${If} $WPS5ShellProfile == "shell"
+      ${If} $1 == ""
+        StrCpy $1 "--shell"
+      ${Else}
+        StrCpy $1 "$1 --shell"
+      ${EndIf}
+    ${EndIf}
     ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
   FunctionEnd
   !insertmacro MUI_PAGE_FINISH
@@ -199,6 +219,7 @@
   ; antes de que corra el desinstalador de la version vieja, para que ese
   ; desinstalador no encuentre WPS5.exe abierto y muestre
   ; "No se puede cerrar WPS5".
+  !insertmacro WPS5EnsureExplorerForCurrentSession
   !insertmacro WPS5KillAppProcesses
 
   ; Recordar la carpeta de la instalacion previa para la limpieza posterior
@@ -208,7 +229,12 @@
 
 ; ── Cierre en el desinstalador ─────────────────────────────────────────────
 !macro customUnInit
+  !insertmacro WPS5EnsureExplorerForCurrentSession
   !insertmacro WPS5KillAppProcesses
+!macroend
+
+!macro customUnInstall
+  Call un.WPS5RestoreShell
 !macroend
 
 ; ── Limpieza de restos heredados de FifthStation UI ────────────────────────
@@ -236,6 +262,7 @@
   ; Solo en el instalador (no en el desinstalador): eliminar la version
   ; anterior nosotros mismos para no depender de su desinstalador.
   !ifndef BUILD_UNINSTALLER
+    Call WPS5PrepareForOldInstallCleanup
     !insertmacro WPS5PreCleanOldInstall
   !endif
 !macroend
@@ -245,6 +272,47 @@
 ; se invocan (customInit no se inserta), por eso se guardan con
 ; !ifndef BUILD_UNINSTALLER.
 !ifndef BUILD_UNINSTALLER
+Function WPS5EnsureExplorerForCurrentSession
+  ReadRegStr $R0 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+  ReadRegStr $R1 HKCU "Software\WPS5\ShellIntegration" "ManagedShell"
+  ${If} $R0 != ""
+  ${AndIf} $R0 == $R1
+    ClearErrors
+    Exec '"$WINDIR\explorer.exe"'
+    IfErrors WPS5ExplorerLaunchError
+    Sleep 1000
+  ${EndIf}
+  Return
+
+  WPS5ExplorerLaunchError:
+  MessageBox MB_ICONSTOP "Nao foi possivel iniciar o Explorer. O WPS5 continuara aberto e a operacao foi interrompida."
+  Abort
+FunctionEnd
+
+Function WPS5PrepareForOldInstallCleanup
+  ReadRegStr $R0 HKCU "Software\WPS5\ShellIntegration" "ManagedShell"
+  ReadRegStr $R1 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+  ${If} $R0 != ""
+  ${AndIf} $R0 == $R1
+    ReadRegStr $R2 HKCU "Software\WPS5\ShellIntegration" "BackupShell"
+    ${If} $R2 == ""
+      StrCpy $R2 "explorer.exe"
+    ${EndIf}
+    ClearErrors
+    WriteRegStr HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell" "$R2"
+    IfErrors WPS5PrepareShellError
+    ReadRegStr $R3 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+    ${If} $R3 != $R2
+      Goto WPS5PrepareShellError
+    ${EndIf}
+  ${EndIf}
+  Return
+
+  WPS5PrepareShellError:
+  MessageBox MB_ICONSTOP "Nao foi possivel restaurar o shell anterior antes de substituir os arquivos. A instalacao foi interrompida."
+  Abort
+FunctionEnd
+
 Function WPS5GetParent
   Exch $R0
   Push $R1
@@ -294,5 +362,155 @@ Function WPS5StrContains
     Pop $R2
     Pop $R1
     Exch $R0
+FunctionEnd
+
+Function WPS5ShellProfilePage
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    MessageBox MB_ICONSTOP "Nao foi possivel abrir a pagina de perfil. A integracao de shell nao foi alterada."
+    Abort
+  ${EndIf}
+
+  GetDlgItem $1 $HWNDPARENT 3
+  EnableWindow $1 0
+
+  ${NSD_CreateLabel} 0 0 100% 28u "Escolha como o Windows deve iniciar nesta conta. Voce pode mudar esta opcao reinstalando o WPS5."
+  Pop $0
+  ${NSD_CreateRadioButton} 0 42u 100% 16u "Desktop padrao do Windows (Explorer)"
+  Pop $WPS5DesktopRadio
+  ${NSD_CreateRadioButton} 0 64u 100% 16u "WPS5 como shell da conta atual"
+  Pop $WPS5ShellRadio
+  ${NSD_CreateLabel} 12u 84u 92% 38u "O perfil WPS5 substitui o Explorer somente nesta conta. Ao sair do WPS5, o Explorer sera iniciado como alternativa para a sessao atual."
+  Pop $0
+
+  ReadRegStr $0 HKCU "Software\WPS5\ShellIntegration" "Profile"
+  ${If} $0 == "shell"
+    ${NSD_Check} $WPS5ShellRadio
+    StrCpy $WPS5ShellProfile "shell"
+  ${Else}
+    ${NSD_Check} $WPS5DesktopRadio
+    StrCpy $WPS5ShellProfile "desktop"
+  ${EndIf}
+
+  nsDialogs::Show
+FunctionEnd
+
+Function WPS5ShellProfileLeave
+  ${NSD_GetState} $WPS5ShellRadio $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $WPS5ShellProfile "shell"
+    Call WPS5ApplyShellProfile
+  ${Else}
+    StrCpy $WPS5ShellProfile "desktop"
+    Call WPS5RestoreShell
+  ${EndIf}
+FunctionEnd
+
+Function WPS5ApplyShellProfile
+  ReadRegStr $R0 HKCU "Software\WPS5\ShellIntegration" "BackupShell"
+  ${If} $R0 == ""
+    ReadRegStr $R0 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+    ${If} $R0 == ""
+      StrCpy $R0 "explorer.exe"
+    ${EndIf}
+    ClearErrors
+    WriteRegStr HKCU "Software\WPS5\ShellIntegration" "BackupShell" "$R0"
+    IfErrors WPS5ShellRegistryError
+  ${EndIf}
+
+  StrCpy $R1 '"$INSTDIR\WPS5.exe" --shell'
+  ClearErrors
+  WriteRegStr HKCU "Software\WPS5\ShellIntegration" "ManagedShell" "$R1"
+  IfErrors WPS5ShellRegistryError
+  WriteRegStr HKCU "Software\WPS5\ShellIntegration" "Profile" "shell"
+  IfErrors WPS5ShellRegistryError
+  WriteRegStr HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell" "$R1"
+  IfErrors WPS5ShellRegistryError
+
+  ReadRegStr $R2 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+  ${If} $R2 != $R1
+    Goto WPS5ShellRegistryError
+  ${EndIf}
+  Return
+
+  WPS5ShellRegistryError:
+  MessageBox MB_ICONSTOP "Nao foi possivel configurar o shell do Windows para esta conta. O perfil anterior foi mantido; execute o instalador novamente ou escolha o desktop padrao."
+  Abort
+FunctionEnd
+
+Function WPS5RestoreShell
+  ReadRegStr $R0 HKCU "Software\WPS5\ShellIntegration" "ManagedShell"
+  ReadRegStr $R1 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+  ${If} $R0 != ""
+  ${AndIf} $R0 == $R1
+    ReadRegStr $R2 HKCU "Software\WPS5\ShellIntegration" "BackupShell"
+    ${If} $R2 == ""
+      StrCpy $R2 "explorer.exe"
+    ${EndIf}
+    ClearErrors
+    WriteRegStr HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell" "$R2"
+    IfErrors WPS5RestoreShellError
+    ReadRegStr $R3 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+    ${If} $R3 != $R2
+      Goto WPS5RestoreShellError
+    ${EndIf}
+  ${EndIf}
+
+  DeleteRegValue HKCU "Software\WPS5\ShellIntegration" "BackupShell"
+  DeleteRegValue HKCU "Software\WPS5\ShellIntegration" "ManagedShell"
+  DeleteRegValue HKCU "Software\WPS5\ShellIntegration" "Profile"
+  DeleteRegKey /ifempty HKCU "Software\WPS5\ShellIntegration"
+  Return
+
+  WPS5RestoreShellError:
+  MessageBox MB_ICONSTOP "Nao foi possivel restaurar o shell anterior do Windows. A alteracao do perfil foi interrompida."
+  Abort
+FunctionEnd
+!else
+Function un.WPS5EnsureExplorerForCurrentSession
+  ReadRegStr $R0 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+  ReadRegStr $R1 HKCU "Software\WPS5\ShellIntegration" "ManagedShell"
+  ${If} $R0 != ""
+  ${AndIf} $R0 == $R1
+    ClearErrors
+    Exec '"$WINDIR\explorer.exe"'
+    IfErrors WPS5UninstallExplorerLaunchError
+    Sleep 1000
+  ${EndIf}
+  Return
+
+  WPS5UninstallExplorerLaunchError:
+  MessageBox MB_ICONSTOP "Nao foi possivel iniciar o Explorer. O WPS5 continuara aberto e a desinstalacao foi interrompida."
+  Abort
+FunctionEnd
+
+Function un.WPS5RestoreShell
+  ReadRegStr $R0 HKCU "Software\WPS5\ShellIntegration" "ManagedShell"
+  ReadRegStr $R1 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+  ${If} $R0 != ""
+  ${AndIf} $R0 == $R1
+    ReadRegStr $R2 HKCU "Software\WPS5\ShellIntegration" "BackupShell"
+    ${If} $R2 == ""
+      StrCpy $R2 "explorer.exe"
+    ${EndIf}
+    ClearErrors
+    WriteRegStr HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell" "$R2"
+    IfErrors WPS5UninstallShellError
+    ReadRegStr $R3 HKCU "Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell"
+    ${If} $R3 != $R2
+      Goto WPS5UninstallShellError
+    ${EndIf}
+  ${EndIf}
+
+  DeleteRegValue HKCU "Software\WPS5\ShellIntegration" "BackupShell"
+  DeleteRegValue HKCU "Software\WPS5\ShellIntegration" "ManagedShell"
+  DeleteRegValue HKCU "Software\WPS5\ShellIntegration" "Profile"
+  DeleteRegKey /ifempty HKCU "Software\WPS5\ShellIntegration"
+  Return
+
+  WPS5UninstallShellError:
+  MessageBox MB_ICONSTOP "Nao foi possivel restaurar o shell anterior do Windows. A desinstalacao foi interrompida para evitar deixar a conta sem um shell valido."
+  Abort
 FunctionEnd
 !endif

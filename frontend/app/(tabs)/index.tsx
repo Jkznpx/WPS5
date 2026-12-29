@@ -871,6 +871,75 @@ export default function ConsoleHome() {
     collections,
   });
 
+  useEffect(() => {
+    const removeListener = (window as any).electronAPI?.onReturnToGameLibrary?.(() => {
+      setActiveTab('Games');
+      setCurrentRenderedTab('Games');
+      setDetailVisible(false);
+      setDetailInitialEditMode(false);
+      setIsLibraryDetailVisible(false);
+      setIsLibraryFilterPanelOpen(false);
+      setMediaGalleryVisible(false);
+      setIsSlidesModalVisible(false);
+      setHomeBgModalVisible(false);
+      setAvatarModalVisible(false);
+      setTrophiesVisible(false);
+      setSearchVisible(false);
+      setFavoritesVisible(false);
+      setSettingsVisible(false);
+      setWelcomeSettingsVisible(false);
+      setAddModalVisible(false);
+      setIsWidgetEditOpen(false);
+      setIsContextMenuOpen(false);
+      setIsProfileMenuOpen(false);
+      setUserModalVisible(false);
+      setIsCollectionKeyboardVisible(false);
+      setDeleteConfirmItem(null);
+      setRandomSelectorVisible(false);
+      setLibraryTab('installed');
+      setLibraryGridFocusIndex(0);
+      setLibraryTabsFocused(false);
+      setLibraryFilterFocused(false);
+      _setLibraryReloadFocused(false);
+      setIsLibraryFocused(true);
+      setFocusArea('library_grid');
+      libraryGridRef.current?.closeDetail();
+    });
+    return () => removeListener?.();
+  }, [
+    _setLibraryReloadFocused,
+    libraryGridRef,
+    setActiveTab,
+    setAddModalVisible,
+    setAvatarModalVisible,
+    setCurrentRenderedTab,
+    setDeleteConfirmItem,
+    setDetailInitialEditMode,
+    setDetailVisible,
+    setFavoritesVisible,
+    setFocusArea,
+    setHomeBgModalVisible,
+    setIsCollectionKeyboardVisible,
+    setIsContextMenuOpen,
+    setIsLibraryDetailVisible,
+    setIsLibraryFocused,
+    setIsLibraryFilterPanelOpen,
+    setIsProfileMenuOpen,
+    setIsSlidesModalVisible,
+    setIsWidgetEditOpen,
+    setLibraryFilterFocused,
+    setLibraryGridFocusIndex,
+    setLibraryTab,
+    setLibraryTabsFocused,
+    setMediaGalleryVisible,
+    setRandomSelectorVisible,
+    setSearchVisible,
+    setSettingsVisible,
+    setTrophiesVisible,
+    setUserModalVisible,
+    setWelcomeSettingsVisible,
+  ]);
+
   // Widget con foco en WidgetEditPanel (null si el panel est� cerrado). WelcomeWidgets aten�a el resto.
   const editingWidgetId = isWidgetEditOpen ? (PANEL_WIDGETS[widgetEditFocusIndex]?.id ?? null) : null;
 

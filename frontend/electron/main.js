@@ -34,6 +34,7 @@ const { pathToFileURL } = require('url');
 const http = require('http');
 const GameSessionManager = require('./services/GameSessionManager');
 const gameSessionManager = new GameSessionManager();
+const isShellSession = process.platform === 'win32' && process.argv.includes('--shell');
 const achievementNotifierService = require('./services/achievementNotifierService.js');
 const { EpicLocalService } = require('./services/epic/EpicLocalService');
 const { EpicAccountService } = require('./services/epic/EpicAccountService');
@@ -351,6 +352,9 @@ const OVERLAY_HOTKEYS = ['F10', 'Alt+F12'];
 let activeHidDevice = null;
 let hidCheckInterval = null;
 let xinputWatcherChild = null;
+let gameHomeXinputChild = null;
+let gameHomeKeyboardChild = null;
+let gameHomeActionPending = false;
 let lastGamepadToggleTime = 0;
 const activeGameWatchers = new Map(); // id -> intervalId (vigilancia de juegos lanzados por protocolo, ej. steam://)
 
@@ -1678,6 +1682,114 @@ function resolveXinputWatcherPath() {
   return null;
 }
 
+function resolveWinKeyWatcherPath() {
+  const candidates = app.isPackaged
+    ? [
+      path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'bin', 'win-key-watcher.ps1'),
+    ]
+    : [
+      path.join(__dirname, 'bin', 'win-key-watcher.ps1'),
+    ];
+
+  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+}
+
+function stopGameHomeInputListeners(resetAction = true) {
+  for (const child of [gameHomeXinputChild, gameHomeKeyboardChild]) {
+    if (!child) continue;
+    try {
+      child.kill();
+    } catch (err) {
+      console.error('[GameHomeInput] Falha ao encerrar monitor de atalho:', err.message);
+    }
+  }
+  gameHomeXinputChild = null;
+  gameHomeKeyboardChild = null;
+  if (resetAction) gameHomeActionPending = false;
+}
+
+function listenForGameHomeSignal(child, marker, source) {
+  let pendingOutput = '';
+  child.stdout?.on('data', (data) => {
+    const lines = `${pendingOutput}${data.toString()}`.split(/\r?\n/);
+    pendingOutput = lines.pop() || '';
+    if (lines.some((line) => line.trim() === marker)) {
+      void showMainWindowToSwitchGame(source);
+    }
+  });
+}
+
+function startGameHomeInputListeners() {
+  stopGameHomeInputListeners();
+  if (process.platform !== 'win32' || !gameSessionManager.hasActiveSession()) return;
+
+  const watcherPath = resolveXinputWatcherPath();
+  if (watcherPath) {
+    const child = spawn(watcherPath, ['RAW:16'], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    gameHomeXinputChild = child;
+    listenForGameHomeSignal(child, 'OVERLAY_TRIGGER', 'ps-button');
+    child.stderr?.on('data', (data) => {
+      console.warn('[GameHomeInput] xinput-watcher:', data.toString().trim());
+    });
+    child.once('error', (err) => {
+      console.error('[GameHomeInput] Nao foi possivel iniciar o monitor do botao PS:', err.message);
+      if (gameHomeXinputChild === child) gameHomeXinputChild = null;
+    });
+    child.once('exit', (code) => {
+      if (gameHomeXinputChild === child) gameHomeXinputChild = null;
+      if (code !== 0 && code !== null && gameSessionManager.hasActiveSession() && !gameHomeActionPending) {
+        console.error('[GameHomeInput] O monitor do botao PS terminou com codigo', code);
+      }
+    });
+  } else {
+    console.error('[GameHomeInput] xinput-watcher.exe nao foi encontrado; o botao PS nao sera monitorado.');
+  }
+
+  const keyWatcherPath = resolveWinKeyWatcherPath();
+  if (keyWatcherPath) {
+    const systemPowerShell = path.join(
+      process.env.WINDIR || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe'
+    );
+    const child = spawn(fs.existsSync(systemPowerShell) ? systemPowerShell : 'powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-WindowStyle',
+      'Hidden',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      keyWatcherPath,
+    ], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    gameHomeKeyboardChild = child;
+    listenForGameHomeSignal(child, 'WIN_KEY_TRIGGER', 'windows-key');
+    child.stderr?.on('data', (data) => {
+      console.error('[GameHomeInput] Monitor da tecla Windows:', data.toString().trim());
+    });
+    child.once('error', (err) => {
+      console.error('[GameHomeInput] Nao foi possivel iniciar o monitor da tecla Windows:', err.message);
+      if (gameHomeKeyboardChild === child) gameHomeKeyboardChild = null;
+    });
+    child.once('exit', (code) => {
+      if (gameHomeKeyboardChild === child) gameHomeKeyboardChild = null;
+      if (code !== 0 && code !== null && gameSessionManager.hasActiveSession() && !gameHomeActionPending) {
+        console.error('[GameHomeInput] O monitor da tecla Windows terminou com codigo', code);
+      }
+    });
+  } else {
+    console.error('[GameHomeInput] win-key-watcher.ps1 nao foi encontrado; a tecla Windows nao sera monitorada.');
+  }
+}
+
 function startGamepadOverlayListener() {
   stopGamepadOverlayListener();
   if (!overlayEnabled) return;
@@ -1777,6 +1889,68 @@ function killProcessesUnderDir(dirPath) {
       resolve(!error);
     });
   });
+}
+
+async function showMainWindowToSwitchGame(source = 'overlay') {
+  if (gameHomeActionPending || !gameSessionManager.hasActiveSession()) {
+    return { success: false, error: 'no-active-game-session' };
+  }
+
+  const info = activeGameInfo;
+  const session = gameSessionManager.getActiveSession();
+  gameHomeActionPending = true;
+  stopGameHomeInputListeners(false);
+  gameSessionManager.markClosing();
+  gameBackgrounded = false;
+  hideOverlayWindow();
+  hideTrayIcon();
+  disableOverlayHotkey();
+  stopGamepadOverlayListener();
+  notifyGameBackgrounded(false);
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('return-to-game-library', { source });
+  }
+  restoreMainWindow();
+
+  let closed = false;
+  if (info?.nativePid) {
+    closed = await killProcessTree(info.nativePid);
+  } else if (info?.installDir) {
+    closed = await killProcessesUnderDir(info.installDir);
+  }
+
+  if (!closed) {
+    let stillRunning = null;
+    try {
+      if (session?.packageFamilyName) {
+        stillRunning = await isUwpProcessRunning(session.packageFamilyName);
+      } else if (info?.installDir) {
+        stillRunning = await isProcessRunningUnderDir(info.installDir);
+      }
+    } catch (err) {
+      console.error('[GameHomeInput] Nao foi possivel confirmar o encerramento do jogo:', err.message);
+    }
+    if (stillRunning !== false) {
+      gameSessionManager.markRunning({ nativePid: info?.nativePid || null });
+      gameHomeActionPending = false;
+      startGameHomeInputListeners();
+      console.error('[GameHomeInput] Nao foi possivel fechar o jogo acompanhado:', info?.title || 'jogo desconhecido');
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        void dialog.showMessageBox(mainWindow, {
+          type: 'warning',
+          title: 'WPS5',
+          message: `Não foi possível fechar "${info?.title || 'o jogo'}".`,
+          detail: 'O WPS5 voltou à biblioteca, mas o jogo ainda pode estar aberto.',
+          buttons: ['OK'],
+        }).catch((err) => console.error('[GameHomeInput] Nao foi possivel exibir o aviso:', err.message));
+      }
+      return { success: false, error: 'game-close-failed' };
+    }
+    closed = true;
+  }
+
+  return { success: true };
 }
 
 // ── Vigilancia de juegos lanzados por protocolo (steam://rungameid/...) ──
@@ -2184,6 +2358,7 @@ function startSteamGameWatch(id, appId, installDir, sourceLabel = 'Steam', gameM
     const finishedSession = gameSessionManager.finish(reason);
     if (!finishedSession.success && !activeGameInfo) return;
     stopSteamGameWatch(id);
+    stopGameHomeInputListeners();
     stopTrophyPoller(id); // detener polling de logros
     hideTrayIcon();
 
@@ -2235,6 +2410,7 @@ function startSteamGameWatch(id, appId, installDir, sourceLabel = 'Steam', gameM
           console.log(`[GameSession] ${gameMeta.title || sourceLabel}: RUNNING`);
           enableOverlayHotkey();
           startGamepadOverlayListener();
+          startGameHomeInputListeners();
           suspendLauncherForGame(`juego de ${sourceLabel}`);
           launcherSuspended = true;
         }
@@ -3548,6 +3724,9 @@ app.whenReady().then(async () => {
     openWebMediaFullscreen,
     refocusLauncherAfterGame,
     isProcessRunningUnderDir,
+    showMainWindowToSwitchGame,
+    stopGameHomeInputListeners,
+    startGameHomeInputListeners,
   });
 
   createWindow();
@@ -3588,11 +3767,20 @@ app.on('window-all-closed', function () {
 });
 
 app.on('before-quit', () => {
+  if (isShellSession) {
+    const explorerPath = path.join(process.env.WINDIR || 'C:\\Windows', 'explorer.exe');
+    const explorer = spawn(explorerPath, [], { detached: true, stdio: 'ignore', windowsHide: true });
+    explorer.on('error', (err) => {
+      console.error('[Shell] Nao foi possivel iniciar o Explorer ao sair do WPS5:', err);
+    });
+    explorer.unref();
+  }
   stopStoreBackend();
   stopMediaSessionsBridge();
   hideTrayIcon();
   disableOverlayHotkey();
   stopGamepadOverlayListener();
+  stopGameHomeInputListeners();
   globalShortcut.unregisterAll();
   showWindowsTaskbar(); // red de seguridad: nunca dejar la taskbar oculta al salir
   if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.destroy();

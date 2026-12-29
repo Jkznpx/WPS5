@@ -59,6 +59,23 @@
 # RELEASES
 In the “Release” section, you'll find the portable version and the installer for the program.
 
+**Beta status:** The next Windows installer is in beta testing and may contain bugs. The latest published release is still v1.1.7; the beta installer will be added to GitHub Releases after a Windows build is available.
+
+## Windows shell profile
+
+The Windows installer offers a profile at the end of setup:
+
+- **Windows desktop (Explorer):** keeps the standard Windows shell.
+- **WPS5 shell:** starts WPS5 instead of Explorer for the account running the installer. This is a per-user setting; it does not change the shell for other accounts or require Windows Shell Launcher.
+
+The shell profile is intended for Windows 11 25H2 IoT Enterprise LTSC and Windows 10 22H2 Enterprise/Education/IoT Enterprise. It takes effect the next time that account signs in. WPS5 starts Explorer when the app exits so the current session can return to the Windows desktop. Choosing the standard profile or uninstalling WPS5 restores the shell value that was present before enabling the WPS5 profile. If Windows is already configured with another custom shell, that value is preserved.
+
+If WPS5 cannot start, open Task Manager with **Ctrl+Shift+Esc**, choose **Run new task**, and run `explorer.exe`. Then run the WPS5 installer again and select the standard Windows desktop profile.
+
+## Return to WPS5 while playing
+
+While a game launched or tracked by WPS5 is running, pressing the controller's **PS/Home** button or either **Windows** key returns WPS5 to **Games → Installed** and attempts to force-close that tracked game's process. The input monitors run only for the active game session and stop when it ends or WPS5 exits. Force-closing can lose unsaved game progress. PS/Home detection depends on Windows exposing the controller through its gamepad input API; Steam Input or DS4Windows may be needed for some DualShock 4 setups.
+
 
 # Guide to Adding Local Games
 

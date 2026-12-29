@@ -60,6 +60,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('game-closed', listener);
     return () => ipcRenderer.removeListener('game-closed', listener);
   },
+  onReturnToGameLibrary: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('return-to-game-library', listener);
+    return () => ipcRenderer.removeListener('return-to-game-library', listener);
+  },
   onLauncherSuspended: (callback) => {
     const listener = (_event, suspended) => callback(suspended);
     ipcRenderer.on('launcher-suspended', listener);

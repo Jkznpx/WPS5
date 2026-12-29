@@ -1,0 +1,49 @@
+name: Windows beta release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Build Windows installer
+        run: npm --prefix frontend run electron:build
+
+      - name: Publish beta installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v1.1.8-beta.1"
+          $installer = "frontend/dist-electron/WPS5-Setup-1.1.8-beta.1.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Expected installer was not produced: $installer"
+          }
+          gh release create $tag $installer `
+            --repo $env:GITHUB_REPOSITORY `
+            --title "WPS5 $tag (Beta)" `
+            --prerelease `
+            --target $env:GITHUB_SHA `
+            --notes "Beta installer for Windows. This build may contain bugs; please report any issues."
